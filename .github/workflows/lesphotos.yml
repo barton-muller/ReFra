@@ -27,6 +27,9 @@ jobs:
         run: |
           echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
           echo "org.gradle.workers.max=2" >> gradle.properties
+      # Without it the HEIF scripts fall back to the runner's CMake 4, which rejects their sources.
+      - name: Install CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.31.6" >/dev/null
       # The same key every time, or Android refuses to install over the old app.
       - name: Restore signing key
         env:
