@@ -247,6 +247,21 @@ android {
             buildConfigField("Boolean", "ENABLE_INDEXING", "true")
             buildConfigField("Boolean", "ALLOW_INSECURE_TLS", "true")
         }
+        // lesphotos: a release build (minified, not debuggable) that installs beside
+        // the stock app, signed with this machine's debug key.
+        create("lesphotos") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".lesphotos"
+            versionNameSuffix = "-lesphotos"
+            signingConfig = signingConfigs.getByName("debug")
+            manifestPlaceholders["appProvider"] = "com.dot.gallery.lesphotos.media_provider"
+            buildConfigField(
+                "String",
+                "CONTENT_AUTHORITY",
+                "\"com.dot.gallery.lesphotos.media_provider\""
+            )
+        }
         create("staging") {
             initWith(getByName("release"))
             matchingFallbacks += "release"
