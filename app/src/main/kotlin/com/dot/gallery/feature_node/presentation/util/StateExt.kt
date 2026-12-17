@@ -5,6 +5,9 @@
 
 package com.dot.gallery.feature_node.presentation.util
 
+import java.time.format.DateTimeFormatter
+import java.time.YearMonth
+import java.time.LocalDate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -189,6 +192,29 @@ suspend fun <T : Media> MutableStateFlow<MediaState<T>>.collectMedia(
     )
 }
 
+private val MOMENT_FOLDER = Regex("""(\d{4}-\d{2}-\d{2})-(.+)""")
+private val MONTH_FOLDER = Regex("""\d{4}-\d{2}""")
+
+/**
+ * lesphotos: the timeline heading for a photo on the server, from its folder.
+ * "2026-07-04-spain" gives "spain · 4 Jul 2026", a month folder "2026-07" gives
+ * "July 2026". Null for anything else, which keeps the usual date heading.
+ */
+private fun Media.momentHeading(): String? {
+    if (!path.contains("/photos/")) return null
+    val folder = path.substringBeforeLast('/').substringAfterLast('/')
+    MOMENT_FOLDER.matchEntire(folder)?.let { match ->
+        val (date, name) = match.destructured
+        val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return folder
+        return "$name · ${day.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}"
+    }
+    if (MONTH_FOLDER.matches(folder)) {
+        val month = runCatching { YearMonth.parse(folder) }.getOrNull() ?: return null
+        return month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+    }
+    return null
+}
+
 suspend fun <T : Media> mapMediaToItem(
     data: List<T>,
     error: String,
@@ -226,6 +252,8 @@ suspend fun <T : Media> mapMediaToItem(
         stringYesterday = "Yesterday"
     ) else null
     val groupedData = data.groupBy {
+        // lesphotos: photos on the server sit under the folder they are in.
+        if (!groupByYear) it.momentHeading()?.let { heading -> return@groupBy heading }
         val timestamp = it.timestampFor(dateSource)
         when {
             groupByYear -> timestamp.getYear()
