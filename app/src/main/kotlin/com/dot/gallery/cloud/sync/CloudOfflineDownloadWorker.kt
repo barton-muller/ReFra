@@ -230,9 +230,10 @@ class CloudOfflineDownloadWorker @AssistedInject constructor(
         const val WORK_NAME = "cloud_offline_download"
         private const val MAX_RETRY_ATTEMPTS = 3
 
+        // lesphotos: pin thumbnails only, about 0.6 GB for 29,000 photos; with
+        // previews it is over 5 GB. Previews are cached as photos are viewed.
         private val SIZES = listOf(
-            Variant("thumbnail", ThumbnailSize.THUMBNAIL),
-            Variant("preview", ThumbnailSize.PREVIEW)
+            Variant("thumbnail", ThumbnailSize.THUMBNAIL)
         )
 
         fun triggerNow(workManager: WorkManager, wifiOnly: Boolean) {

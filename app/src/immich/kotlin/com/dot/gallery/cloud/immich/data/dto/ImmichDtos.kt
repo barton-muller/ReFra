@@ -35,7 +35,11 @@ data class ImmichAssetDto(
 ) {
     fun toCloudMediaEntity(serverConfigId: Long, baseUrl: String): CloudMediaEntity {
         val mimeType = originalMimeType ?: if (type == "VIDEO") "video/mp4" else "image/jpeg"
-        val timestamp = parseIsoTimestamp(fileCreatedAt ?: localDateTime ?: "")
+        // localDateTime is the camera's own clock labelled "Z". Drop the label, or
+        // the phone's time zone is added a second time.
+        val localMillis = parseIsoTimestamp(localDateTime.orEmpty().removeSuffix("Z"))
+        val timestamp = localMillis.takeIf { it > 0 }
+            ?: parseIsoTimestamp(fileCreatedAt ?: "")
         return CloudMediaEntity(
             remoteId = id,
             providerType = ProviderType.IMMICH,
@@ -49,7 +53,7 @@ data class ImmichAssetDto(
             relativePath = "",
             mimeType = mimeType,
             timestamp = timestamp,
-            takenTimestamp = parseIsoTimestamp(localDateTime ?: "").takeIf { it > 0 },
+            takenTimestamp = localMillis.takeIf { it > 0 },
             size = exifInfo?.fileSizeInByte ?: 0L,
             width = exifInfo?.exifImageWidth ?: 0,
             height = exifInfo?.exifImageHeight ?: 0,

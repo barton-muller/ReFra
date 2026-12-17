@@ -754,6 +754,18 @@ object Settings {
         fun rememberTimelineGroupByMonth() =
             rememberPreference(key = TIMELINE_GROUP_BY_MONTH, defaultValue = false)
 
+        val TIMELINE_MOMENTS = booleanPreferencesKey("timeline_moments")
+
+        @Composable
+        fun rememberTimelineMoments() =
+            rememberPreference(key = TIMELINE_MOMENTS, defaultValue = true)
+
+        val TIMELINE_MOMENT_DAYS = booleanPreferencesKey("timeline_moment_days")
+
+        @Composable
+        fun rememberTimelineMomentDays() =
+            rememberPreference(key = TIMELINE_MOMENT_DAYS, defaultValue = false)
+
         private val TIMELINE_GROUP_BY_YEAR = booleanPreferencesKey("timeline_group_by_year")
 
         @Composable

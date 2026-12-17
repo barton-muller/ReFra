@@ -84,6 +84,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import android.provider.MediaStore
 import com.dot.gallery.core.metrics.StartupTracer
 import com.dot.gallery.core.startup.StartupWorkGate
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -412,7 +413,17 @@ class MediaDistributorImpl @Inject constructor(
             .distinctUntilChanged()
             .stateIn(appScope, prioritySharingMethod, true)
 
-    override val enabledGroupTypes: StateFlow<Set<MediaGroupType>> = combine(
+    private val momentTypes = combine(
+        repository.getSetting(Settings.Misc.TIMELINE_MOMENTS, true),
+        repository.getSetting(Settings.Misc.TIMELINE_MOMENT_DAYS, false)
+    ) { moments, days ->
+        buildSet {
+            if (moments) add(MediaGroupType.MOMENTS)
+            if (days) add(MediaGroupType.MOMENT_DAYS)
+        }
+    }
+
+    private val stackTypes = combine(
         repository.getSetting(Settings.Misc.GROUP_RAW_JPG, true),
         repository.getSetting(Settings.Misc.GROUP_EDITED_COPIES, true),
         repository.getSetting(Settings.Misc.GROUP_BURST_SEQUENCES, true),
@@ -424,8 +435,12 @@ class MediaDistributorImpl @Inject constructor(
             if (burstSequences) add(MediaGroupType.BURST)
             if (cloudLocal) add(MediaGroupType.CLOUD_LOCAL)
         }
-    }.distinctUntilChanged()
-    .stateIn(appScope, prioritySharingMethod, MediaGroupType.entries.toSet())
+    }
+
+    override val enabledGroupTypes: StateFlow<Set<MediaGroupType>> =
+        combine(stackTypes, momentTypes) { stacks, moments -> stacks + moments }
+    .distinctUntilChanged()
+    .stateIn(appScope, prioritySharingMethod, MediaGroupType.entries.toSet() - MediaGroupType.MOMENT_DAYS)
 
     override val mergeAlbumsByName: StateFlow<Boolean> =
         repository.getSetting(Settings.Album.MERGE_ALBUMS_BY_NAME, true)
@@ -1391,9 +1406,20 @@ class MediaDistributorImpl @Inject constructor(
                     for (m in data) {
                         if (!m.isCloud) localByBasename.putIfAbsent(m.cloudGroupKey, m.id)
                     }
+                    // lesphotos: another uploader may have renamed the file (PXL_… on
+                    // the phone, IMG_… on the server), so also pair on the exact size,
+                    // taken within a day of each other to allow for time zones.
+                    val localBySize = HashMap<Long, MutableList<Media.UriMedia>>(data.size)
+                    for (m in data) {
+                        if (!m.isCloud && m.size > 0) localBySize.getOrPut(m.size) { ArrayList(1) }.add(m)
+                    }
                     val backups = HashMap<Long, MutableList<Media.UriMedia>>()
                     for (c in visibleCloudMedia) {
                         val localId = localByBasename[c.cloudGroupKey]
+                            ?: localBySize[c.size]?.firstOrNull {
+                                it.mimeType == c.mimeType &&
+                                    abs(it.definedTimestamp - c.definedTimestamp) <= 86_400
+                            }?.id
                         if (localId != null) {
                             backups.getOrPut(localId) { ArrayList(1) }.add(c)
                         } else {

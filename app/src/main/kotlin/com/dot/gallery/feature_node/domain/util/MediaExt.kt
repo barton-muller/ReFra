@@ -466,7 +466,11 @@ enum class MediaGroupType {
     BURST,
     RAW_JPG,
     EDITS,
-    CLOUD_LOCAL
+    CLOUD_LOCAL,
+    // lesphotos: not ways of stacking photos, but of heading the timeline. They
+    // travel in the same set so the settings reach every timeline.
+    MOMENTS,
+    MOMENT_DAYS
 }
 
 /**

@@ -158,6 +158,8 @@ private const val DETAIL_SEARCHBAR_FAV_BUTTON = "searchbar_fav_button"
 private const val DETAIL_DATE_HEADERS = "date_headers"
 private const val DETAIL_GROUP_METHOD = "group_method"
 
+private const val MOMENTS = "moments"
+
 @Composable
 fun SettingsTimelineAlbumsScreen() {
     var detailKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -168,6 +170,8 @@ fun SettingsTimelineAlbumsScreen() {
 
     var groupByMonth by Settings.Misc.rememberTimelineGroupByMonth()
     var groupByYear by Settings.Misc.rememberTimelineGroupByYear()
+    var timelineMoments by Settings.Misc.rememberTimelineMoments()
+    var momentDays by Settings.Misc.rememberTimelineMomentDays()
     var timelineLayoutType by rememberTimelineLayoutType()
     var timelineSort by rememberTimelineSort()
     var groupSimilarMedia by rememberGroupSimilarMedia()
@@ -422,9 +426,12 @@ fun SettingsTimelineAlbumsScreen() {
                 customContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         val sections = buildList {
-                            add(Triple(R.string.group_method_timeline, groupMethodTimeline) { v: String ->
-                                if (v != groupMethodTimeline) {
-                                    groupMethodTimeline = v
+                            val timelineValue = if (timelineMoments) MOMENTS else groupMethodTimeline
+                            add(Triple(R.string.group_method_timeline, timelineValue) { v: String ->
+                                if (v != timelineValue) {
+                                    timelineMoments = v == MOMENTS
+                                    groupMethodTimeline =
+                                        if (v == MOMENTS) Settings.Misc.GROUP_NORMAL else v
                                     groupByMonth = v == Settings.Misc.GROUP_MONTHLY
                                     groupByYear = v == Settings.Misc.GROUP_YEARLY
                                 }
@@ -446,10 +453,25 @@ fun SettingsTimelineAlbumsScreen() {
                             GroupMethodSectionRow(
                                 title = stringResource(titleRes),
                                 currentValue = currentValue,
-                                options = groupMethodOptions,
+                                // Only the main timeline can be headed by moment.
+                                options = if (titleRes == R.string.group_method_timeline) {
+                                    listOf(MOMENTS to "Moments") + groupMethodOptions
+                                } else groupMethodOptions,
                                 onValueChange = onValueChange,
                                 position = position,
                                 showRestartNote = false,
+                            )
+                        }
+                        if (timelineMoments) {
+                            Spacer(Modifier.height(16.dp))
+                            SettingsItem(
+                                item = SettingsEntity.SwitchPreference(
+                                    title = "Show days within moments",
+                                    summary = "A date line for each day under the moment's heading",
+                                    isChecked = momentDays,
+                                    onCheck = { momentDays = it },
+                                    screenPosition = Position.Alone
+                                )
                             )
                         }
                     }

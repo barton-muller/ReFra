@@ -8,6 +8,8 @@ package com.dot.gallery.feature_node.presentation.util
 import java.time.format.DateTimeFormatter
 import java.time.YearMonth
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.Instant
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -134,7 +136,7 @@ fun <T : Media> Flow<Resource<List<T>>>.mapMedia(
     groupByYear: Boolean = false,
     withMonthHeader: Boolean = true,
     groupSimilarMedia: Boolean = false,
-    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet(),
+    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet() - MediaGroupType.MOMENT_DAYS,
     updateDatabase: () -> Unit,
     defaultDateFormat: String,
     extendedDateFormat: String,
@@ -166,7 +168,7 @@ suspend fun <T : Media> MutableStateFlow<MediaState<T>>.collectMedia(
     groupByYear: Boolean = false,
     withMonthHeader: Boolean = true,
     groupSimilarMedia: Boolean = false,
-    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet(),
+    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet() - MediaGroupType.MOMENT_DAYS,
     cloudGroupKeyOverrides: Map<Long, String> = emptyMap(),
     defaultDateFormat: String,
     extendedDateFormat: String,
@@ -193,12 +195,16 @@ suspend fun <T : Media> MutableStateFlow<MediaState<T>>.collectMedia(
 }
 
 private val MOMENT_FOLDER = Regex("""(\d{4}-\d{2}-\d{2})-(.+)""")
-private val MONTH_FOLDER = Regex("""\d{4}-\d{2}""")
+private val MONTH_FOLDER = Regex("""(\d{4}-\d{2})(?:-(\D.*))?""")
+
+private fun monthHeading(month: YearMonth): String =
+    month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
 
 /**
  * lesphotos: the timeline heading for a photo on the server, from its folder.
- * "2026-07-04-spain" gives "spain · 4 Jul 2026", a month folder "2026-07" gives
- * "July 2026". Null for anything else, which keeps the usual date heading.
+ * "2026-07-04-spain" gives "spain · 4 Jul 2026", "2026-07" gives "July 2026",
+ * "2026-07-spain" gives "spain · Jul 2026" and any other folder its own name.
+ * Null for a photo that is not on the server.
  */
 private fun Media.momentHeading(): String? {
     if (!path.contains("/photos/")) return null
@@ -208,11 +214,13 @@ private fun Media.momentHeading(): String? {
         val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return folder
         return "$name · ${day.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}"
     }
-    if (MONTH_FOLDER.matches(folder)) {
-        val month = runCatching { YearMonth.parse(folder) }.getOrNull() ?: return null
-        return month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+    MONTH_FOLDER.matchEntire(folder)?.let { match ->
+        val (date, name) = match.destructured
+        val month = runCatching { YearMonth.parse(date) }.getOrNull() ?: return folder
+        return if (name.isEmpty()) monthHeading(month)
+        else "$name · ${month.format(DateTimeFormatter.ofPattern("MMM yyyy"))}"
     }
-    return null
+    return folder
 }
 
 suspend fun <T : Media> mapMediaToItem(
@@ -223,7 +231,7 @@ suspend fun <T : Media> mapMediaToItem(
     groupByYear: Boolean = false,
     withMonthHeader: Boolean = true,
     groupSimilarMedia: Boolean = false,
-    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet(),
+    enabledGroupTypes: Set<MediaGroupType> = MediaGroupType.entries.toSet() - MediaGroupType.MOMENT_DAYS,
     cloudGroupKeyOverrides: Map<Long, String> = emptyMap(),
     cloudBackups: Map<Long, List<Media.UriMedia>> = emptyMap(),
     defaultDateFormat: String,
@@ -251,25 +259,46 @@ suspend fun <T : Media> mapMediaToItem(
         stringToday = "Today",
         stringYesterday = "Yesterday"
     ) else null
-    val groupedData = data.groupBy {
-        // lesphotos: photos on the server sit under the folder they are in.
-        // A photo that is also on the phone is shown from the phone copy, so take
-        // the folder from its server copy.
-        if (!groupByYear) {
-            val heading = it.momentHeading()
-                ?: cloudBackups[it.id]?.firstNotNullOfOrNull { copy -> copy.momentHeading() }
-            if (heading != null) return@groupBy heading
-        }
-        val timestamp = it.timestampFor(dateSource)
-        when {
+    // lesphotos: heading by the folder a photo is in on the server. One that is
+    // not there yet goes under its month, which is where backup will put it.
+    val moments = !groupByYear && !groupByMonth && MediaGroupType.MOMENTS in enabledGroupTypes
+    val momentDays = moments && MediaGroupType.MOMENT_DAYS in enabledGroupTypes
+    fun momentOf(media: T): String =
+        media.momentHeading()
+            // A photo also on the phone is shown from the phone copy.
+            ?: cloudBackups[media.id]?.firstNotNullOfOrNull { copy -> copy.momentHeading() }
+            ?: monthHeading(
+                YearMonth.from(
+                    Instant.ofEpochSecond(media.timestampFor(dateSource)).atZone(ZoneId.systemDefault())
+                )
+            )
+    fun dateOf(media: T): String {
+        val timestamp = media.timestampFor(dateSource)
+        return when {
             groupByYear -> timestamp.getYear()
             groupByMonth -> timestamp.getMonth()
             else -> dateGrouper!!.classify(timestamp)
         }
     }
+    // (moment, heading) -> photos, keeping each moment's days together.
+    val groupedData: Map<Pair<String, String>, List<T>> = when {
+        momentDays -> data.groupBy { momentOf(it) }
+            .flatMap { (moment, items) ->
+                items.groupBy { dateOf(it) }.map { (day, inDay) -> (moment to day) to inDay }
+            }
+            .toMap()
+        moments -> data.groupBy { "" to momentOf(it) }
+        else -> data.groupBy { "" to dateOf(it) }
+    }
+    var shownMoment = ""
     val hasCloudOverrides = cloudGroupKeyOverrides.isNotEmpty()
-    groupedData.forEach { (date, data) ->
-        val dateHeader = MediaItem.Header<T>("header_$date", date, data.mapTo(HashSet(data.size)) { it.id })
+    groupedData.forEach { (group, data) ->
+        val (moment, date) = group
+        val dateHeader = MediaItem.Header<T>(
+            if (moment.isEmpty()) "header_$date" else "header_${moment}_$date",
+            date,
+            data.mapTo(HashSet(data.size)) { it.id }
+        )
         headers.add(dateHeader)
         val groupedMedia = if (groupSimilarMedia) {
             // Use pre-computed override keys for cloud items so they group with local counterparts
@@ -308,7 +337,20 @@ suspend fun <T : Media> mapMediaToItem(
                 MediaItem.MediaViewItem("media_${it.id}", it)
             }
         }
-        if (groupByYear) {
+        if (moments) {
+            if (momentDays && moment != shownMoment) {
+                shownMoment = moment
+                val momentHeader = MediaItem.Header<T>("header_big_$moment", moment, dateHeader.data)
+                mappedData.add(momentHeader)
+                if (withMonthHeader) mappedDataWithMonthly.add(momentHeader)
+            }
+            mappedData.add(dateHeader)
+            mappedData.addAll(groupedMedia)
+            if (withMonthHeader) {
+                mappedDataWithMonthly.add(dateHeader)
+                mappedDataWithMonthly.addAll(groupedMedia)
+            }
+        } else if (groupByYear) {
             mappedData.add(dateHeader)
             mappedData.addAll(groupedMedia)
             mappedDataWithYearly.add(dateHeader)
