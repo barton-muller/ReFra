@@ -253,7 +253,13 @@ suspend fun <T : Media> mapMediaToItem(
     ) else null
     val groupedData = data.groupBy {
         // lesphotos: photos on the server sit under the folder they are in.
-        if (!groupByYear) it.momentHeading()?.let { heading -> return@groupBy heading }
+        // A photo that is also on the phone is shown from the phone copy, so take
+        // the folder from its server copy.
+        if (!groupByYear) {
+            val heading = it.momentHeading()
+                ?: cloudBackups[it.id]?.firstNotNullOfOrNull { copy -> copy.momentHeading() }
+            if (heading != null) return@groupBy heading
+        }
         val timestamp = it.timestampFor(dateSource)
         when {
             groupByYear -> timestamp.getYear()
