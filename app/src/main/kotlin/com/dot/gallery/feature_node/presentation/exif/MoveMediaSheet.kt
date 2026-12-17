@@ -177,7 +177,22 @@ fun <T: Media> MoveMediaSheet(
         AlbumDestinationSource(it.mediaStoreVolumeName, it.relativePath)
     }
 
+    val serverMove = transferViewModel.serverMoveConfig(mediaList, cloudEnvironment)
+
+    fun moveOnServer(album: Album?, newName: String?) {
+        val configId = serverMove ?: return
+        val media = mediaList
+        scope.launch {
+            transferViewModel
+                .moveOnServer(configId, media, album?.cloudIdentity?.remoteId, newName)
+                .onFailure { toastError.show() }
+            sheetState.hide()
+            onFinish()
+        }
+    }
+
     fun Album.isMoveDestinationEnabled(): Boolean {
+        if (serverMove != null && cloudIdentity?.serverConfigId == serverMove) return true
         if (moveSourceStatus != CloudCopyDestinationStatus.READY) return false
         val cloudStatus = transferViewModel.cloudMoveDestinationStatus(
             this,
@@ -445,7 +460,9 @@ fun <T: Media> MoveMediaSheet(
 
     fun startMove(album: Album) {
         operationDestination = album
-        if (album.cloudIdentity != null) {
+        if (serverMove != null && album.cloudIdentity?.serverConfigId == serverMove) {
+            moveOnServer(album, null)
+        } else if (album.cloudIdentity != null) {
             transferViewModel.enqueueCloudCopy(mediaList, album, CloudAlbumTransferMode.MOVE)
         } else {
             startLocalMove(album.absolutePath)
@@ -914,7 +931,12 @@ fun <T: Media> MoveMediaSheet(
 
     AddAlbumSheet(
         sheetState = newAlbumSheetState,
+        showLocation = serverMove == null,
         onFinish = { newAlbum ->
+            if (serverMove != null) {
+                if (newAlbum.isNotBlank()) moveOnServer(null, newAlbum)
+                return@AddAlbumSheet
+            }
             // Same routing as an existing album so restricted sources reach the copy +
             // delete-request path here too.
             startLocalMove(resolveNewAlbumMovePath(newAlbum, hasAllFilesAccess))

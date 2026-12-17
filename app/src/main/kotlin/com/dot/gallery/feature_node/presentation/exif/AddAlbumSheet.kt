@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AddAlbumSheet(
     sheetState: AppBottomSheetState,
+    showLocation: Boolean = true,
     onFinish: (albumName: String) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -95,7 +96,7 @@ fun AddAlbumSheet(
                     }
                 }
 
-                Text(
+                if (showLocation) Text(
                     text = stringResource(R.string.location_new_album, location),
                     textAlign = TextAlign.Start,
                     style = MaterialTheme.typography.bodyMedium,

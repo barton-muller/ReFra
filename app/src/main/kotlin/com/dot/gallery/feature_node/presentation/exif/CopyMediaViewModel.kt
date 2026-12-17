@@ -1,5 +1,6 @@
 package com.dot.gallery.feature_node.presentation.exif
 
+import com.dot.gallery.core.MediaDistributor
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -108,6 +109,7 @@ class CopyMediaViewModel @Inject constructor(
     private val registry: ProviderRegistry,
     private val configDao: CloudServerConfigDao,
     private val offlineModeManager: OfflineModeManager,
+    private val distributor: MediaDistributor,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -236,6 +238,36 @@ class CopyMediaViewModel @Inject constructor(
             ) return CloudCopyDestinationStatus.MOVE_UNSUPPORTED
         }
         return CloudCopyDestinationStatus.READY
+    }
+
+    /**
+     * lesphotos: the account to move within when every item is already on one
+     * Immich-type server, else null. A lesphotos album is a folder, so adding
+     * to it moves the file and no copy or delete is needed.
+     */
+    fun serverMoveConfig(media: List<Media>, environment: CloudCopyEnvironment): Long? {
+        if (media.isEmpty() || environment.offline || !media.all { it.isCloud }) return null
+        val sources = media.map { CloudUri.parse(it.getUri().toString()) ?: return null }
+        val configId = sources.map { it.configId }.distinct().singleOrNull() ?: return null
+        if (sources.any { it.providerType != ProviderType.IMMICH }) return null
+        val provider = registry.getByConfigId(configId) as? RemoteMediaProvider ?: return null
+        if (!provider.isAvailable) return null
+        if (environment.settingsByConfigId[configId]?.readOnlyMode == true) return null
+        return configId
+    }
+
+    /** Moves into [albumId], or into a new server album called [newName]. */
+    suspend fun moveOnServer(
+        configId: Long,
+        media: List<Media>,
+        albumId: String?,
+        newName: String?
+    ): Result<Unit> = runCatching {
+        val provider = registry.getByConfigId(configId) as RemoteMediaProvider
+        val ids = media.map { requireNotNull(CloudUri.parse(it.getUri().toString())).remoteId }
+        val target = albumId ?: provider.createAlbum(requireNotNull(newName).trim()).getOrThrow().remoteId
+        provider.addToAlbum(target, ids).getOrThrow()
+        distributor.invalidate()
     }
 
     fun enqueueCloudCopy(
