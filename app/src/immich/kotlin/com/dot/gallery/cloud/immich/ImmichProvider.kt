@@ -91,7 +91,6 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
-private const val IMMICH_DELTA_PAGE_SIZE = 1000
 private const val IMMICH_RECONCILE_PAGE_SIZE = 1000
 private const val IMMICH_MAX_RECONCILE_PAGES = 500
 // A single asset realistically lives in a handful of albums; more than this means
@@ -552,7 +551,7 @@ class ImmichProvider @Inject constructor(
             val body = mapOf<String, Any>(
                 "albumIds" to listOf(albumId),
                 "page" to page,
-                "size" to IMMICH_DELTA_PAGE_SIZE,
+                "size" to IMMICH_RECONCILE_PAGE_SIZE,
                 "withExif" to true
             )
             val response = requireApi().searchAssets(body)
@@ -1276,28 +1275,26 @@ class ImmichProvider @Inject constructor(
 
             // Legacy path: updatedAfter metadata search (adds/updates only — deletions
             // are invisible to it, which is why the reconcile sweep below exists).
-            val searchResponse = api.searchAssets(
-                mapOf(
-                    "updatedAfter" to isoTime,
-                    "size" to IMMICH_DELTA_PAGE_SIZE,
-                    "withExif" to true
-                )
-            )
-            if (!searchResponse.isSuccessful) {
-                return Result.failure(Exception("Failed to fetch changes: ${searchResponse.code()}"))
+            // lesphotos: read every page. The watermark advances after this pass, so
+            // anything beyond page one would otherwise never be fetched.
+            val changed = searchAllPages(
+                api,
+                mapOf("updatedAfter" to isoTime, "withExif" to true)
+            ) ?: return Result.failure(Exception("Failed to fetch changes"))
+            val entities = { assets: Collection<ImmichAssetDto> ->
+                assets.map { it.toCloudMediaEntity(configId, baseUrl) }
             }
-            val changed = searchResponse.body()?.assets?.items
-                ?.map { it.toCloudMediaEntity(configId, baseUrl) }
-                ?: emptyList()
-            if (!reconcileIndex) return Result.success(SyncDelta(items = changed))
+            if (!reconcileIndex) return Result.success(SyncDelta(items = entities(changed)))
 
-            // Reconcile cadence: enumerate every remote id so the caller can prune rows
-            // whose remote asset vanished before delta-sync existed or on servers that
-            // never had it. A failed sweep returns null — the caller must NOT prune on a
-            // partial index.
-            val remoteIds = listAllRemoteIds(api)
-                ?: return Result.success(SyncDelta(items = changed))
-            Result.success(SyncDelta(items = changed, completeRemoteIds = remoteIds.toList()))
+            // Reconcile cadence: enumerate every remote asset so the caller can prune
+            // rows whose remote asset vanished, and (lesphotos) refill rows an
+            // interrupted first index never stored. A failed sweep returns null — the
+            // caller must NOT prune on a partial index.
+            val all = listAllRemoteAssets(api)
+                ?: return Result.success(SyncDelta(items = entities(changed)))
+            Result.success(
+                SyncDelta(items = entities(all), completeRemoteIds = all.map { it.id })
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1306,40 +1303,50 @@ class ImmichProvider @Inject constructor(
     }
 
     /**
-     * Pages the metadata search over the whole library and returns every remote asset
-     * id, or null if any page failed (callers must treat null as "index unknown — do
-     * not prune"). The default search only surfaces timeline assets, so archive and
-     * trash get their own passes to keep their cached rows from being dropped.
+     * Every remote asset, or null if any page failed (callers must treat null as "index
+     * unknown — do not prune"). The default search only surfaces timeline assets, so
+     * archive and trash get their own passes to keep their cached rows from being
+     * dropped.
      */
-    private suspend fun listAllRemoteIds(api: ImmichApiService): Set<String>? {
-        val ids = LinkedHashSet<String>()
+    private suspend fun listAllRemoteAssets(api: ImmichApiService): List<ImmichAssetDto>? {
         val views = listOf(
             emptyMap(),
             mapOf<String, Any>("visibility" to "archive"),
             mapOf<String, Any>("isTrashed" to true)
         )
+        val assets = LinkedHashMap<String, ImmichAssetDto>()
         for (view in views) {
-            var page = 1
-            while (page <= IMMICH_MAX_RECONCILE_PAGES) {
-                val body = HashMap<String, Any>(view)
-                body["size"] = IMMICH_RECONCILE_PAGE_SIZE
-                body["page"] = page
-                val response = try {
-                    api.searchAssets(body)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return null
-                }
-                if (!response.isSuccessful) return null
-                val assets = response.body()?.assets ?: return null
-                assets.items.forEach { ids += it.id }
-                if (assets.items.size < IMMICH_RECONCILE_PAGE_SIZE) break
-                page = assets.nextPage?.toIntOrNull() ?: (page + 1)
-            }
-            if (page > IMMICH_MAX_RECONCILE_PAGES) return null
+            val found = searchAllPages(api, view + ("withExif" to true)) ?: return null
+            found.forEach { assets[it.id] = it }
         }
-        return ids
+        return assets.values.toList()
+    }
+
+    /** All pages of one metadata search, or null if any page failed. */
+    private suspend fun searchAllPages(
+        api: ImmichApiService,
+        query: Map<String, Any>
+    ): List<ImmichAssetDto>? {
+        val found = ArrayList<ImmichAssetDto>()
+        var page = 1
+        while (page <= IMMICH_MAX_RECONCILE_PAGES) {
+            val body = HashMap<String, Any>(query)
+            body["size"] = IMMICH_RECONCILE_PAGE_SIZE
+            body["page"] = page
+            val response = try {
+                api.searchAssets(body)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return null
+            }
+            if (!response.isSuccessful) return null
+            val assets = response.body()?.assets ?: return null
+            found.addAll(assets.items)
+            if (assets.items.size < IMMICH_RECONCILE_PAGE_SIZE) return found
+            page = assets.nextPage?.toIntOrNull() ?: (page + 1)
+        }
+        return null
     }
 
     override suspend fun bulkUploadCheck(hashes: List<String>): Result<Map<String, Boolean>> {

@@ -1,0 +1,46 @@
+name: lesphotos release
+
+# Builds the lesphotos APK and publishes it as a GitHub release for Obtainium.
+# The tag is also the app's versionName, which Obtainium compares.
+# Release with: git tag 5.2.2-lesphotos.1 && git push <remote> lesphotos 5.2.2-lesphotos.1
+on:
+  push:
+    tags: ['*-lesphotos.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/powershell || true
+      - name: Tune Gradle for CI
+        run: |
+          echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
+          echo "org.gradle.workers.max=2" >> gradle.properties
+      # The same key every time, or Android refuses to install over the old app.
+      - name: Restore signing key
+        env:
+          KEYSTORE: ${{ secrets.LESPHOTOS_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE" || { echo "secret LESPHOTOS_KEYSTORE_BASE64 is not set"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+      - name: Build
+        run: LESPHOTOS_BUILD="${GITHUB_REF_NAME##*.}" ./gradlew --build-cache :app:assembleArm64-v8aNoMLLesphotos
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            app/build/outputs/apk/*/lesphotos/*.apk

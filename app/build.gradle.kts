@@ -253,7 +253,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             applicationIdSuffix = ".lesphotos"
-            versionNameSuffix = "-lesphotos"
+            versionNameSuffix = "-lesphotos" + (System.getenv("LESPHOTOS_BUILD")?.let { ".$it" } ?: "")
             signingConfig = signingConfigs.getByName("debug")
             manifestPlaceholders["appProvider"] = "com.dot.gallery.lesphotos.media_provider"
             buildConfigField(
