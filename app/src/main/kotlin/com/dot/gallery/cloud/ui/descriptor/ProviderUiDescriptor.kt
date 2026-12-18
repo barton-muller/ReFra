@@ -139,6 +139,20 @@ object ProviderUiDescriptors {
             )
         )
 
+        put(
+            ProviderType.LESPHOTOS,
+            ProviderUiDescriptor(
+                providerType = ProviderType.LESPHOTOS,
+                category = ProviderCategory.STANDALONE,
+                icon = Icons.Outlined.Cloud,
+                urlRegex = httpRegex,
+                urlHintRes = R.string.cloud_server_url_hint,
+                setupHintRes = R.string.cloud_help_lesphotos,
+                credentialFields = listOf(usernameField, passwordField),
+                credentialsSatisfied = { it.username.isNotBlank() && it.password.isNotBlank() }
+            )
+        )
+
         val webDavSatisfied: (CredentialValues) -> Boolean =
             { it.username.isNotBlank() && it.password.isNotBlank() }
         val webDavHints = mapOf(

@@ -18,7 +18,9 @@ enum class ProviderType(val displayName: String, val isRemote: Boolean) {
     NFS("NFS", isRemote = true),
     LOCAL_PEOPLE("On-Device Faces", isRemote = false),
     LOCAL_OCR("On-Device OCR", isRemote = false),
-    LOCAL_CLIP("On-Device Search", isRemote = false);
+    LOCAL_CLIP("On-Device Search", isRemote = false),
+    // lesphotos: the family photo server on the NAS, spoken to in its own API.
+    LESPHOTOS("lesphotos", isRemote = true);
 
     val isIncludedInBuild: Boolean
         get() = when (this) {

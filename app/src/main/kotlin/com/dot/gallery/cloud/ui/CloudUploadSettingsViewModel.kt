@@ -122,7 +122,8 @@ class CloudUploadSettingsViewModel @Inject constructor(
             if (config != null) {
                 effectiveConfigId.value = config.id
                 _accountLabel.value = config.displayName.ifBlank { config.providerType.displayName }
-                _supportsUploadPaths.value = config.providerType != ProviderType.IMMICH
+                _supportsUploadPaths.value = config.providerType != ProviderType.IMMICH &&
+                    config.providerType != ProviderType.LESPHOTOS
             }
         }
     }

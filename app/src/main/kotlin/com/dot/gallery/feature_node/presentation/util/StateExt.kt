@@ -5,6 +5,7 @@
 
 package com.dot.gallery.feature_node.presentation.util
 
+import com.dot.gallery.cloud.core.ProviderType
 import java.time.format.DateTimeFormatter
 import java.time.YearMonth
 import java.time.LocalDate
@@ -207,7 +208,8 @@ private fun monthHeading(month: YearMonth): String =
  * Null for a photo that is not on the server.
  */
 private fun Media.momentHeading(): String? {
-    if (!path.contains("/photos/")) return null
+    val onServer = path.startsWith("${ProviderType.LESPHOTOS.displayName}/") || path.contains("/photos/")
+    if (!onServer) return null
     val folder = path.substringBeforeLast('/').substringAfterLast('/')
     MOMENT_FOLDER.matchEntire(folder)?.let { match ->
         val (date, name) = match.destructured

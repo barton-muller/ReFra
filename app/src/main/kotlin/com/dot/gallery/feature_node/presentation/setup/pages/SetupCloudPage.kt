@@ -285,6 +285,11 @@ private fun defaultCapabilitiesFor(type: ProviderType): Set<ProviderCapability> 
         ProviderCapability.ARCHIVE,
         ProviderCapability.MEMORIES
     )
+    ProviderType.LESPHOTOS -> setOf(
+        ProviderCapability.REMOTE_ASSETS,
+        ProviderCapability.REMOTE_ALBUMS,
+        ProviderCapability.SYNC
+    )
     ProviderType.OWNCLOUD, ProviderType.NEXTCLOUD, ProviderType.WEBDAV -> setOf(
         ProviderCapability.REMOTE_ASSETS,
         ProviderCapability.REMOTE_ALBUMS,

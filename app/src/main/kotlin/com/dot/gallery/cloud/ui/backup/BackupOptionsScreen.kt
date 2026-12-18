@@ -49,7 +49,8 @@ fun BackupOptionsScreen(configId: Long) {
     val syncAlbums = config?.syncAlbums ?: false
     // Content-addressed providers (Immich) have no folder semantics; the destination
     // section is only meaningful for path-based stores (WebDAV/ownCloud/Nextcloud/SMB/NFS).
-    val supportsUploadPaths = config?.providerType != ProviderType.IMMICH
+    val supportsUploadPaths = config?.providerType != ProviderType.IMMICH &&
+        config?.providerType != ProviderType.LESPHOTOS
     val uploadBasePath = config?.uploadBasePath.orEmpty()
     val uploadVideosPath = config?.uploadVideosPath.orEmpty()
     var editingPath by remember { mutableStateOf<PathField?>(null) }

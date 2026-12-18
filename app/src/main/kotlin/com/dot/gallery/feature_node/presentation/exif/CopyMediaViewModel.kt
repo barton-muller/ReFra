@@ -249,7 +249,7 @@ class CopyMediaViewModel @Inject constructor(
         if (media.isEmpty() || environment.offline || !media.all { it.isCloud }) return null
         val sources = media.map { CloudUri.parse(it.getUri().toString()) ?: return null }
         val configId = sources.map { it.configId }.distinct().singleOrNull() ?: return null
-        if (sources.any { it.providerType != ProviderType.IMMICH }) return null
+        if (sources.any { it.providerType != ProviderType.IMMICH && it.providerType != ProviderType.LESPHOTOS }) return null
         val provider = registry.getByConfigId(configId) as? RemoteMediaProvider ?: return null
         if (!provider.isAvailable) return null
         if (environment.settingsByConfigId[configId]?.readOnlyMode == true) return null

@@ -198,6 +198,19 @@ interface CloudMediaDao {
     @Query("SELECT * FROM cloud_media WHERE trashed = 1 AND providerType = :providerType ORDER BY timestamp DESC")
     fun getTrashedByProvider(providerType: ProviderType): Flow<List<CloudMediaEntity>>
 
+    // lesphotos: a moment is a folder, stored as relativePath.
+    @Query(
+        "SELECT * FROM cloud_media WHERE serverConfigId = :configId AND relativePath = :folder " +
+            "AND trashed = 0 ORDER BY timestamp DESC"
+    )
+    suspend fun getInFolder(configId: Long, folder: String): List<CloudMediaEntity>
+
+    @Query(
+        "SELECT * FROM cloud_media WHERE serverConfigId = :configId AND trashed = 0 " +
+            "AND path LIKE '%' || :text || '%' ORDER BY timestamp DESC LIMIT 500"
+    )
+    suspend fun searchPathInConfig(configId: Long, text: String): List<CloudMediaEntity>
+
     @Query("SELECT * FROM cloud_media WHERE globalMediaId = :globalMediaId LIMIT 1")
     suspend fun getByGlobalMediaId(globalMediaId: Long): CloudMediaEntity?
 
