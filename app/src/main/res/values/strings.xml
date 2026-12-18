@@ -1737,7 +1737,7 @@
     <string name="cloud_net_active_url">Currently active URL</string>
     <string name="cloud_net_local_active">On local network — using local URL</string>
     <string name="cloud_net_external_active">Off local network — using external URL</string>
-    <string name="cloud_help_lesphotos">Enter the lesphotos address on the NAS, for example http://100.117.246.26:8001, and sign in with your lesphotos username and password.</string>
+    <string name="cloud_help_lesphotos">Enter the lesphotos address on the NAS, for example http://192.168.1.10:8001 or your NAS Tailscale name, and sign in with your lesphotos username and password.</string>
     <string name="cloud_help_immich">Enter your Immich server URL (include http:// or https://). Sign in with your email and password, or paste an API key from Account Settings → API Keys.</string>
     <string name="cloud_help_owncloud">Enter your ownCloud server URL (e.g. https://cloud.example.com). Use your account username and password, or an app password if you have two-factor authentication enabled.</string>
     <string name="cloud_help_nextcloud">Enter your Nextcloud server URL (e.g. https://cloud.example.com). Sign in securely in your browser, including two-factor authentication, or use a username and app password manually.</string>
