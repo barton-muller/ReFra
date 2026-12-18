@@ -35,6 +35,9 @@ interface SyncCapableProvider : MediaCapabilityProvider {
     val maxConcurrentUploads: Int get() = 1
     val requiresUploadChecksum: Boolean get() = false
 
+    /** False for files this server never stores (e.g. RAW): backup skips them instead of failing every run. */
+    fun acceptsForBackup(media: Media): Boolean = true
+
     suspend fun uploadAsset(
         localMedia: Media,
         targetPath: String? = null

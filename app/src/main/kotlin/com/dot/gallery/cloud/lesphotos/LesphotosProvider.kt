@@ -799,6 +799,10 @@ class LesphotosProvider(
     }.onFailure { printDebug("LesphotosProvider: no local thumbnail for ${media.label}: ${it.message}") }
         .getOrNull()
 
+    // The server's own list (media_info.PHOTO_EXTS / VIDEO_EXTS): RAW and the rest get 400.
+    override fun acceptsForBackup(media: Media): Boolean =
+        media.label.substringAfterLast('.', "").lowercase() in SERVER_EXTS
+
     override suspend fun uploadAsset(localMedia: Media, targetPath: String?): Result<CloudMediaEntity> = io {
         val configId = requireConfigId()
         val local = localMedia.id.toString()
@@ -888,6 +892,10 @@ class LesphotosProvider(
     override fun verifiedRemoteId(contentHash: String): String? = idsByHash[contentHash.lowercase()]
 
     companion object {
+        internal val SERVER_EXTS = setOf(
+            "jpg", "jpeg", "png", "gif", "webp", "heic", "heif",
+            "mp4", "mov", "m4v", "avi", "3gp", "mkv", "wmv", "mpg", "mpeg"
+        )
         private val VIDEO_TYPES = mapOf(
             "mp4" to "video/mp4", "m4v" to "video/mp4", "mov" to "video/quicktime",
             "3gp" to "video/3gpp", "mkv" to "video/x-matroska", "avi" to "video/x-msvideo",

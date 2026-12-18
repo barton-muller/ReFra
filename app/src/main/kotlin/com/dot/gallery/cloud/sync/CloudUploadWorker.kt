@@ -204,7 +204,7 @@ class CloudUploadWorker @AssistedInject constructor(
                     }
 
                     val candidates = albumMedia.filterNot { media ->
-                        media.id in downloadedCopyIds || isBackupRevisionCached(
+                        media.id in downloadedCopyIds || !syncProvider.acceptsForBackup(media) || isBackupRevisionCached(
                             uri = backupRevisionLocalUri(
                                 media.getUri().toString(),
                                 syncProvider.deterministicRemoteId(media, uploadTarget(media))
