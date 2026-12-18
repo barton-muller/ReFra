@@ -354,7 +354,7 @@ class CloudAccountsViewModel @Inject constructor(
 
     fun updateServerUrl(url: String) {
         invalidateVerification()
-        _addServerState.value = _addServerState.value.copy(serverUrl = url)
+        _addServerState.value = _addServerState.value.copy(serverUrl = url.trim())
     }
 
     fun updateApiKey(key: String) {

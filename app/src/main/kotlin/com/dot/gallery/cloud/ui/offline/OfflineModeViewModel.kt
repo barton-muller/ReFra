@@ -401,6 +401,6 @@ class OfflineModeViewModel @Inject constructor(
     )
 
     private companion object {
-        val OFFLINE_SIZE_LABELS = listOf("thumbnail", "preview")
+        val OFFLINE_SIZE_LABELS = listOf("thumbnail") // lesphotos: the worker only pins thumbnails
     }
 }

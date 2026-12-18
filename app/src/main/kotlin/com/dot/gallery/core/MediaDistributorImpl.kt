@@ -1402,24 +1402,27 @@ class MediaDistributorImpl @Inject constructor(
                     cloudMedia.filterNot { m -> cloudMemberKey(m.uri.toString())?.let(hidden) == true }
                 } ?: cloudMedia
                 if (MediaGroupType.CLOUD_LOCAL in groupTypes) {
-                    val localByBasename = HashMap<String, Long>(data.size)
-                    for (m in data) {
-                        if (!m.isCloud) localByBasename.putIfAbsent(m.cloudGroupKey, m.id)
-                    }
-                    // lesphotos: another uploader may have renamed the file (PXL_… on
-                    // the phone, IMG_… on the server), so also pair on the exact size,
-                    // taken within a day of each other to allow for time zones.
+                    // lesphotos: a name alone is not enough (IMG_4691.jpg from Signal is
+                    // not the IMG_4691.jpg backed up from a camera years earlier). A pair
+                    // needs the same name AND (same size or taken within a day), or, when
+                    // the uploader renamed the file (PXL_… on the phone, IMG_… on the
+                    // server), the same size, type and a capture time within a day.
+                    val localByBasename = HashMap<String, MutableList<Media.UriMedia>>(data.size)
                     val localBySize = HashMap<Long, MutableList<Media.UriMedia>>(data.size)
                     for (m in data) {
-                        if (!m.isCloud && m.size > 0) localBySize.getOrPut(m.size) { ArrayList(1) }.add(m)
+                        if (m.isCloud) continue
+                        localByBasename.getOrPut(m.cloudGroupKey) { ArrayList(1) }.add(m)
+                        if (m.size > 0) localBySize.getOrPut(m.size) { ArrayList(1) }.add(m)
                     }
+                    fun near(a: Media.UriMedia, b: Media.UriMedia) =
+                        abs(a.definedTimestamp - b.definedTimestamp) <= 86_400
                     val backups = HashMap<Long, MutableList<Media.UriMedia>>()
                     for (c in visibleCloudMedia) {
-                        val localId = localByBasename[c.cloudGroupKey]
-                            ?: localBySize[c.size]?.firstOrNull {
-                                it.mimeType == c.mimeType &&
-                                    abs(it.definedTimestamp - c.definedTimestamp) <= 86_400
-                            }?.id
+                        val localId = (localByBasename[c.cloudGroupKey]?.firstOrNull {
+                            (it.size > 0 && it.size == c.size) || near(it, c)
+                        } ?: localBySize[c.size]?.firstOrNull {
+                            it.mimeType == c.mimeType && near(it, c)
+                        })?.id
                         if (localId != null) {
                             backups.getOrPut(localId) { ArrayList(1) }.add(c)
                         } else {
