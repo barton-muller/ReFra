@@ -48,7 +48,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -69,6 +71,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -131,6 +134,11 @@ class LesphotosProvider(
     /** Photos the server has no thumbnail for: made here on first view, then sent. */
     private val missingThumbs: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val thumbLocks = ConcurrentHashMap<String, Mutex>()
+    // Making a thumbnail downloads and decodes an original: two at a time, or a
+    // list of videos (an offline download) runs the phone out of memory.
+    private val thumbMaking = Semaphore(2)
+    // Tried this session and could not be made or sent: don't download it again.
+    private val thumbGaveUp: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val hashCache = ConcurrentHashMap<String, String>()
     private val idsByHash = ConcurrentHashMap<String, String>()
 
@@ -635,22 +643,37 @@ class LesphotosProvider(
             lock.withLock {
                 try {
                     if (remoteId !in missingThumbs) return@withLock fetchDerivative(remoteId, size)
+                    if (remoteId in thumbGaveUp) return@withLock null
                     val entity = cloudMediaDao.getByRemoteId(remoteId, providerType, requireConfigId())
                     val video = entity?.mimeType?.startsWith("video/") == true
-                    val preview = (if (video) videoFrame(remoteId) else remoteImage(remoteId))
-                        ?: return@withLock null
-                    val previewBytes = encode(preview)
-                    val thumbBytes = encode(scaled(preview, THUMB_PX))
+                    val made = thumbMaking.withPermit {
+                        val preview = (if (video) videoFrame(remoteId) else remoteImage(remoteId))
+                            ?: return@withPermit null
+                        encode(preview) to encode(scaled(preview, THUMB_PX))
+                    }
+                    if (made == null) {
+                        thumbGaveUp += remoteId
+                        return@withLock null
+                    }
+                    val (previewBytes, thumbBytes) = made
                     runCatching {
                         putBytes("/photos/$remoteId/preview", previewBytes)
                         putBytes("/photos/$remoteId/thumb", thumbBytes)
                         missingThumbs.remove(remoteId)
-                    }.onFailure { printDebug("LesphotosProvider: could not send thumbnail: ${it.message}") }
+                    }.onFailure {
+                        thumbGaveUp += remoteId
+                        printDebug("LesphotosProvider: could not send thumbnail: ${it.message}")
+                    }
                     if (size == ThumbnailSize.THUMBNAIL) thumbBytes else previewBytes
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    thumbGaveUp += remoteId
                     printDebug("LesphotosProvider: no thumbnail for $remoteId: ${e.message}")
+                    null
+                } catch (e: OutOfMemoryError) {
+                    // A huge original: no thumbnail is better than the app closing.
+                    thumbGaveUp += remoteId
                     null
                 } finally {
                     thumbLocks.remove(remoteId)
@@ -682,8 +705,18 @@ class LesphotosProvider(
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(getOriginalUrl(remoteId), getAuthHeaders())
-            val frame = retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.frameAtTime
+            // Ask for a small frame: a full 4K frame is 33 MB per video.
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val frame = if (w > 0 && h > 0) {
+                val s = min(1f, PREVIEW_PX.toFloat() / max(w, h))
+                retriever.getScaledFrameAtTime(
+                    1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    max(1, (w * s).roundToInt()), max(1, (h * s).roundToInt())
+                )
+            } else {
+                retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } ?: retriever.frameAtTime
             frame?.let { scaled(it, PREVIEW_PX) }
         } finally {
             retriever.release()
@@ -776,6 +809,15 @@ class LesphotosProvider(
             .optJSONObject("uploaded")?.optString(local)?.takeIf { it.isNotBlank() }
             ?.let { return@io uploadedEntity(it, localMedia, configId) }
 
+        // The same photo with different bytes, e.g. a Google Takeout copy (its
+        // metadata is rewritten): same file name, taken within a day.
+        val taken = localMedia.takenTimestamp?.takeIf { it > 0 } ?: (localMedia.timestamp * 1000L)
+        val named = JSONObject().put("local", local).put("name", localMedia.label)
+            .put("taken", localWallTime(taken))
+        post("/upload/check", JSONObject().put("device", device).put("named", JSONArray().put(named)))
+            .optJSONObject("named")?.optString(local)?.takeIf { it.isNotBlank() }
+            ?.let { return@io uploadedEntity(it, localMedia, configId) }
+
         // The same bytes already there, e.g. from Synology Photos' own backup?
         val sha = sha256(localMedia)
         post("/upload/check", JSONObject().put("hashes", JSONArray().put(sha)))
@@ -866,6 +908,11 @@ class LesphotosProvider(
         internal fun parseLocalTime(value: String?): Long = runCatching {
             LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrDefault(0L)
+
+        /** The inverse, for asking the server about a phone photo. */
+        internal fun localWallTime(epochMs: Long): String =
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneId.systemDefault())
+                .withNano(0).toString().let { if (it.length == 16) "$it:00" else it }
 
         internal fun parseDay(value: String?): Long = runCatching {
             LocalDate.parse(value).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
