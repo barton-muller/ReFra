@@ -181,8 +181,27 @@ class OfflineModeViewModel @Inject constructor(
         observeDownload()
     }
 
+    // Counting the cache walks every asset (29,000 for a large library). One count at a
+    // time, and at most one more queued: during a download each progress update asked for
+    // a fresh count, they piled up faster than they finished, and the app ran out of memory.
+    private var sizesJob: Job? = null
+    private var sizesAgain = false
+    private var lastProgressRefresh = 0L
+
     fun refreshSizes() {
-        viewModelScope.launch {
+        if (sizesJob?.isActive == true) {
+            sizesAgain = true
+            return
+        }
+        sizesAgain = false
+        sizesJob = viewModelScope.launch {
+            countSizes()
+            if (sizesAgain) refreshSizes()
+        }
+    }
+
+    private suspend fun countSizes() {
+        run {
             _sizes.value = withContext(Dispatchers.IO) {
                 val mediaByAccount = cloudMediaDao.getAllAsync().groupBy { it.serverConfigId }
                 val perAccount = mediaByAccount.mapValues { (_, list) ->
@@ -221,7 +240,13 @@ class OfflineModeViewModel @Inject constructor(
                     failed = data?.getInt(CloudOfflineDownloadWorker.KEY_FAILED, 0) ?: 0,
                     error = data?.getString(CloudOfflineDownloadWorker.KEY_ERROR)?.ifBlank { null }
                 )
-                refreshSizes()
+                // Progress arrives several times a second; the sizes need not.
+                val now = System.currentTimeMillis()
+                val running = info?.state == WorkInfo.State.RUNNING
+                if (!running || now - lastProgressRefresh > 5_000) {
+                    lastProgressRefresh = now
+                    refreshSizes()
+                }
             }
         }
     }

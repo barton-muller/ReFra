@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.dot.gallery.cloud.core.ProviderRegistry
 import com.dot.gallery.cloud.core.ThumbnailSize
+import com.dot.gallery.cloud.core.capabilities.BulkThumbnailProvider
 import com.dot.gallery.cloud.core.capabilities.RemoteMediaProvider
 import com.dot.gallery.cloud.data.dao.CloudMediaDao
 import com.dot.gallery.cloud.data.dao.CloudOfflinePinDao
@@ -32,6 +33,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import okhttp3.Request
 import java.io.IOException
+
+private fun sniffImageType(b: ByteArray): String = when {
+    b.size > 12 && b[0] == 'R'.code.toByte() && b[1] == 'I'.code.toByte() &&
+        b[8] == 'W'.code.toByte() && b[9] == 'E'.code.toByte() -> "image/webp"
+    b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() -> "image/png"
+    else -> "image/jpeg"
+}
 
 internal fun isRetryableOfflineHttpStatus(statusCode: Int): Boolean =
     statusCode == 408 || statusCode == 425 || statusCode == 429 || statusCode >= 500
@@ -97,6 +105,37 @@ class CloudOfflineDownloadWorker @AssistedInject constructor(
                     )
                 )
                 continue
+            }
+            // Many thumbnails per request first, where the server offers it; the loop
+            // below then finds them pinned and fetches only what is left.
+            if (provider is BulkThumbnailProvider && SIZES.size == 1) {
+                val size = SIZES.single()
+                val keys = target.assets.associate {
+                    it.remoteId to cache.keyFor(it.providerType, it.serverConfigId, it.remoteId, size.label)
+                }
+                val missing = keys.filterValues { !cache.isPinned(it) }.keys
+                var have = done + keys.size - missing.size
+                var lastReport = 0L
+                if (missing.isNotEmpty()) {
+                    provider.fetchThumbnailsInBulk(missing) { id, bytes ->
+                        val key = keys[id] ?: return@fetchThumbnailsInBulk false
+                        cache.storePinned(key, bytes, sniffImageType(bytes)).also { ok ->
+                            if (ok) have++
+                            val now = System.currentTimeMillis()
+                            if (now - lastReport > 500) {
+                                lastReport = now
+                                setProgress(
+                                    workDataOf(
+                                        KEY_DONE to have,
+                                        KEY_TOTAL to total,
+                                        KEY_FAILED to failed,
+                                        KEY_CONFIG_ID to target.configId
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
             val authHeaders = provider.getAuthHeaders()
             for (asset in target.assets) {

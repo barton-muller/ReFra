@@ -25,6 +25,7 @@ import com.dot.gallery.cloud.core.ProviderCapability
 import com.dot.gallery.cloud.core.ProviderType
 import com.dot.gallery.cloud.core.SyncState
 import com.dot.gallery.cloud.core.ThumbnailSize
+import com.dot.gallery.cloud.core.capabilities.BulkThumbnailProvider
 import com.dot.gallery.cloud.core.capabilities.RemoteAlbumCopyResult
 import com.dot.gallery.cloud.core.capabilities.RemoteAlbumCopyState
 import com.dot.gallery.cloud.core.capabilities.RemoteAlbumWriteProvider
@@ -51,7 +52,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.zip.ZipInputStream
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType
@@ -107,7 +111,7 @@ class LesphotosHttpException(val code: Int, detail: String) : IOException("$code
 class LesphotosProvider(
     private val context: Context,
     private val cloudMediaDao: CloudMediaDao
-) : RemoteMediaProvider, RemoteAlbumWriteProvider, Disconnectable {
+) : RemoteMediaProvider, RemoteAlbumWriteProvider, BulkThumbnailProvider, Disconnectable {
 
     override val providerType = ProviderType.LESPHOTOS
     override val displayName = ProviderType.LESPHOTOS.displayName
@@ -276,6 +280,61 @@ class LesphotosProvider(
 
     private fun get(path: String) = send("GET", path)
     private fun post(path: String, json: JSONObject) = send("POST", path, json)
+
+    /**
+     * The server keeps thumbnails in zips of 500 ("shards", in the order they were made,
+     * so the highest numbers hold the newest photos) and lists which photos each holds.
+     * Fetch only the shards that hold enough of what is missing, newest first, and keep
+     * just the wanted entries as the zip streams in. One request per 500 photos instead of
+     * 500 requests: what matters away from home, where each request costs a round trip.
+     */
+    override suspend fun fetchThumbnailsInBulk(
+        wanted: Set<String>,
+        store: suspend (remoteId: String, bytes: ByteArray) -> Boolean
+    ): Int {
+        var stored = 0
+        io {
+            val left = wanted.toHashSet()
+            val shards = get("/thumbs/shards?members=1").optJSONArray("shards") ?: JSONArray()
+            val order = (0 until shards.length()).map { shards.getJSONObject(it) }
+                .sortedByDescending { it.optInt("shard") }
+            for (shard in order) {
+                if (left.isEmpty()) break
+                val ids = shard.optJSONArray("ids") ?: continue
+                var useful = 0
+                for (i in 0 until ids.length()) if (ids.optString(i) in left) useful++
+                // A few photos are cheaper one by one than a whole ~9 MB zip.
+                if (useful == 0 || useful * 10 < ids.length()) continue
+                val n = shard.optInt("shard")
+                try {
+                    val request = Request.Builder().url("$api/thumbs/shards/$n").build()
+                    client.newCall(request).execute().use { r ->
+                        if (!r.isSuccessful) return@use
+                        // Read entry by entry: a zip still being added to on the server
+                        // (the newest shard) may end early; what arrived is still good.
+                        ZipInputStream(r.body.byteStream()).use { zip ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val entry = zip.nextEntry ?: break
+                                if (entry.name !in left) continue
+                                val bytes = zip.readBytes()
+                                if (bytes.isNotEmpty() && store(entry.name, bytes)) {
+                                    left.remove(entry.name)
+                                    missingThumbs.remove(entry.name)
+                                    stored++
+                                }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    printDebug("Lesphotos: shard $n stopped early: ${e.message}")
+                }
+            }
+        }.onFailure { printDebug("Lesphotos: bulk thumbnails unavailable: ${it.message}") }
+        return stored
+    }
 
     private fun putBytes(path: String, bytes: ByteArray) {
         val type = if (bytes.isWebp()) "image/webp" else "image/jpeg"
