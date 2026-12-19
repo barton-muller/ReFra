@@ -41,6 +41,15 @@ object StaticMapURL {
     private const val CARTO_LIGHT = "https://basemaps.cartocdn.com/rastertiles/voyager"
     private const val CARTO_DARK = "https://basemaps.cartocdn.com/rastertiles/dark_all"
 
+    // lesphotos fork: builds carry no CARTO key, and CARTO now answers keyless requests
+    // with an "API key required" tile. Without a key, use OpenStreetMap's own tiles, which
+    // their tile policy allows for light use with a real app name and visible attribution.
+    private const val OSM = "https://tile.openstreetmap.org"
+    const val OSM_USER_AGENT = "ReFra-lesphotos/${BuildConfig.VERSION_NAME} (+https://github.com/barton-muller/ReFra)"
+    const val OSM_ATTRIBUTION = "© OpenStreetMap"
+
+    fun usesOpenStreetMap(apiKey: String): Boolean = apiKey.isBlank()
+
     operator fun invoke(
         latitude: Double,
         longitude: Double,
@@ -72,6 +81,7 @@ object StaticMapURL {
         val count = 1 shl safeZoom
         val wrappedX = ((tileX % count) + count) % count
         val safeY = tileY.coerceIn(0, count - 1)
+        if (usesOpenStreetMap(apiKey)) return "$OSM/$safeZoom/$wrappedX/$safeY.png"
         val base = if (appearance.resolvesDark(effectiveAppIsDark)) CARTO_DARK else CARTO_LIGHT
         val keyQuery = if (apiKey.isBlank()) {
             ""

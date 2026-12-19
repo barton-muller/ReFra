@@ -93,6 +93,7 @@ class StaticMapURLTest {
     @Test
     fun apiKeyIsOptionalAndEncodedWhenPresent() {
         assertFalse(StaticMapURL(46.77, 23.59, apiKey = "").contains("?key="))
+        assertTrue(StaticMapURL(46.77, 23.59, apiKey = "").startsWith("https://tile.openstreetmap.org/12/"))
         assertFalse(StaticMapURL(46.77, 23.59, apiKey = "   ").contains("?key="))
         val url = StaticMapURL(46.77, 23.59, apiKey = apiKey)
         assertTrue(url.endsWith("?key=test%20key"))

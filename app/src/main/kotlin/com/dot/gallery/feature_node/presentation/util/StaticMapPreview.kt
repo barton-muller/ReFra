@@ -15,6 +15,16 @@ import androidx.compose.ui.unit.Constraints
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.dot.gallery.feature_node.presentation.location.MapAppearance
 import kotlin.math.roundToInt
 
@@ -47,15 +57,20 @@ internal fun StaticMapPreview(
                 viewportHeightPx = heightPx,
             )
         }
+        val osm = StaticMapURL.usesOpenStreetMap(apiKey)
         StaticMapTileGrid(placements, Modifier.fillMaxSize()) { placement ->
+            val url = StaticMapURL.tileUrl(
+                tileX = placement.tileX,
+                tileY = placement.tileY,
+                appearance = appearance,
+                effectiveAppIsDark = effectiveAppIsDark,
+                zoom = zoom,
+                apiKey = apiKey,
+            )
             GlideImage(
-                model = StaticMapURL.tileUrl(
-                    tileX = placement.tileX,
-                    tileY = placement.tileY,
-                    appearance = appearance,
-                    effectiveAppIsDark = effectiveAppIsDark,
-                    zoom = zoom,
-                    apiKey = apiKey,
+                model = if (!osm) url else GlideUrl(
+                    url,
+                    LazyHeaders.Builder().addHeader("User-Agent", StaticMapURL.OSM_USER_AGENT).build()
                 ),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
@@ -63,6 +78,22 @@ internal fun StaticMapPreview(
                     it.diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
                 },
             )
+        }
+        if (osm) {
+            val small = maxWidth < 160.dp
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+                Text(
+                    // The info panel's map is a small square: the short form fits on one line.
+                    text = if (small) "© OSM" else StaticMapURL.OSM_ATTRIBUTION,
+                    color = Color(0xFF333333),
+                    fontSize = 8.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .background(Color(0xCCFFFFFF))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
         }
     }
 }
